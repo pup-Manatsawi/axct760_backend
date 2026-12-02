@@ -61,7 +61,7 @@ router.get('/', async (req, res) => {
         AND (COALESCE(e.apcadocno, f.XCEADOCNO) NOT LIKE '%XC090%' OR COALESCE(e.apcadocno, f.XCEADOCNO) IS NULL)
         AND b.glapstus = 'S'
 
-      ORDER BY TO_CHAR(b.glapdocdt, 'DD/MM/YYYY') ASC, a.glaqdocno ASC, a.glaq002 ASC`,
+      ORDER BY a.glaq002 ASC,TO_CHAR(b.glapdocdt, 'DD/MM/YYYY') ASC`,
       { startDate: startDate, endDate: endDate }
     );
 

@@ -43,8 +43,37 @@ router.get('/', async (req, res) => {
     console.log(`📅 Range: ${startDate} → ${endDate}`);
 
     const sql = `
-       WITH b_agg AS (
-    SELECT 
+       WITH
+a_agg AS (
+    SELECT
+        isafdocno,
+        isaf011,
+        isaf014,
+        isaf021,
+        isaf022,
+        isaf002,
+        isaf100,
+        isaf101,
+        SUM(NVL(isaf113, 0)) AS isaf113_sum,
+        SUM(NVL(isaf114, 0)) AS isaf114_sum,
+        SUM(NVL(isaf115, 0)) AS isaf115_sum
+    FROM isaf_t
+    WHERE isaf014 >= TO_DATE(:startDate, 'YYYYMMDD')
+      AND isaf014 < TO_DATE(:endDate, 'YYYYMMDD') + 1
+      AND isafstus = 'Y'
+      AND isafent = '666'
+    GROUP BY
+        isafdocno,
+        isaf011,
+        isaf014,
+        isaf021,
+        isaf022,
+        isaf002,
+        isaf100,
+        isaf101
+),
+b_agg AS (
+    SELECT
         isagdocno,
         isag004,
         isag010,
@@ -55,13 +84,10 @@ router.get('/', async (req, res) => {
         isag016,
         isag002,
         isag019,
-        isag101,
-        SUM(isag103) AS isag103,
-        SUM(isag104) AS isag104,
-        SUM(isag105) AS isag105
+        isag101
     FROM isag_t
     WHERE isagent = '666'
-    GROUP BY 
+    GROUP BY
         isagdocno,
         isag004,
         isag010,
@@ -74,11 +100,10 @@ router.get('/', async (req, res) => {
         isag019,
         isag101
 ),
-
 e_agg AS (
     SELECT *
     FROM (
-        SELECT 
+        SELECT
             xmdldocno,
             xmdl003,
             xmdl017,
@@ -93,19 +118,17 @@ e_agg AS (
     WHERE rn = 1
 ),
 k_se AS (
-    SELECT 
+    SELECT DISTINCT
         xmdkdocno,
         xmdk005,
         xmdk006
     FROM xmdk_t
     WHERE xmdkent = '666'
-    GROUP BY xmdkdocno, xmdk005, xmdk006
 ),
-
 f_agg AS (
     SELECT *
     FROM (
-        SELECT 
+        SELECT
             xmdhdocno,
             xmdh001,
             xmdh015,
@@ -118,64 +141,62 @@ f_agg AS (
     )
     WHERE rn = 1
 ),
-
 g_agg AS (
-    SELECT xmdadocno, xmda033
+    SELECT
+        xmdadocno,
+        xmda033
     FROM (
-        SELECT 
+        SELECT
             xmdadocno,
             xmda033,
             ROW_NUMBER() OVER (
-                PARTITION BY xmdadocno 
+                PARTITION BY xmdadocno
                 ORDER BY xmda033 DESC
             ) rn
         FROM xmda_t
     )
     WHERE rn = 1
 ),
-
 h AS (
-    SELECT xrce054,
-           XMLAGG(
-               XMLELEMENT(e, xrce003 || ',' || xrcedocno || ',')
-               ORDER BY xrcedocno
-           ).EXTRACT('//text()').getClobVal() AS list_docno
+    SELECT
+        xrce054,
+        XMLAGG(
+            XMLELEMENT(e, xrce003 || ',' || xrcedocno || ',')
+            ORDER BY xrcedocno
+        ).EXTRACT('//text()').getClobVal() AS list_docno
     FROM xrce_t
     GROUP BY xrce054
 ),
 i_agg AS (
-    SELECT 
+    SELECT
         xmdkdocno,
         MAX(xmdk082) AS xmdk082
     FROM xmdk_t
     WHERE xmdkent = '666'
     GROUP BY xmdkdocno
 ),
-
 ooan_fix AS (
-    SELECT 
+    SELECT
         ooan004,
-        ooan002,  
-        LAST_VALUE(ooan005 IGNORE NULLS) 
-        OVER (
-            PARTITION BY ooan002   
+        ooan002,
+        LAST_VALUE(ooan005 IGNORE NULLS) OVER (
+            PARTITION BY ooan002
             ORDER BY ooan004
             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
         ) AS ooan005
     FROM ooan_t
     WHERE ooanent = '666'
 )
-
 SELECT
     TO_CHAR(a.isaf014, 'DD Mon YYYY', 'NLS_DATE_LANGUAGE=ENGLISH') AS formatted_date,
     a.isaf011,
 
-    CASE 
+    CASE
         WHEN a.isaf011 LIKE 'F%' THEN b.isag010
         ELSE b.isag017
     END AS isag017,
 
-    CASE 
+    CASE
         WHEN a.isaf011 LIKE 'F%' THEN 'WASTE'
         ELSE d.pmao010
     END AS pmao010,
@@ -194,12 +215,11 @@ SELECT
 
     a.isaf021,
     a.isaf002,
-    
-    -- แก้ไข: เอา MIN ออก เพื่อให้แสดงค่าตรงๆ ตามเงื่อนไข
+
     RTRIM(
         RTRIM(
             TO_CHAR(
-                CASE 
+                CASE
                     WHEN b.isag015 = '-1' THEN -b.isag101
                     ELSE b.isag101
                 END, 'FM999999999999.9999'
@@ -207,99 +227,95 @@ SELECT
         ), '.'
     ) AS isag101,
 
+    a.isaf113_sum,
+    a.isaf114_sum,
+    a.isaf115_sum,
+
     ROUND(
-    CASE
-    WHEN a.isaf100 = 'USD' THEN
-    SUM(
-        CASE 
-            WHEN b.isag015 = '-1' THEN -NVL(b.isag103,0)
-            ELSE NVL(b.isag103,0)
+        CASE
+            WHEN a.isaf100 = 'USD' THEN
+                MAX(
+                    CASE
+                        WHEN b.isag015 = '-1' THEN -NVL(a.isaf113_sum, 0)
+                        ELSE NVL(a.isaf113_sum, 0)
+                    END
+                ) * NVL(NULLIF(a.isaf101, 0), 1)
+            WHEN a.isaf100 = 'THB' THEN
+                MAX(
+                    CASE
+                        WHEN b.isag015 = '-1' THEN -NVL(a.isaf113_sum, 0)
+                        ELSE NVL(a.isaf113_sum, 0)
+                    END
+                )
+            ELSE 0
         END
-            ) * NVL(NULLIF(a.isaf101,0),1)
+    , 2) AS isaf113,
 
-    WHEN a.isaf100 = 'THB' THEN
-    SUM(
-        CASE 
-            WHEN b.isag015 = '-1' THEN -NVL(b.isag103,0)
-            ELSE NVL(b.isag103,0)
-        END
-    )
-
-        ELSE 0
-    END
-    ,2) AS isag103,
-    
-   ROUND(
-    CASE
-    WHEN a.isaf100 = 'USD' THEN
-    SUM(
-        CASE 
-            WHEN b.isag015 = '-1' THEN -NVL(b.isag104,0)
-            ELSE NVL(b.isag104,0)
-        END
-            ) * NVL(NULLIF(a.isaf101,0),1)
-
-    WHEN a.isaf100 = 'THB' THEN
-    SUM(
-        CASE 
-            WHEN b.isag015 = '-1' THEN -NVL(b.isag104,0)
-            ELSE NVL(b.isag104,0)
-        END
-    )
-
-        ELSE 0
-    END
-    ,2) AS isag104,
-    
     ROUND(
-    CASE
-    WHEN a.isaf100 = 'USD' THEN
-    SUM(
-        CASE 
-            WHEN b.isag015 = '-1' THEN -NVL(b.isag105,0)
-            ELSE NVL(b.isag105,0)
+        CASE
+            WHEN a.isaf100 = 'USD' THEN
+                MAX(
+                    CASE
+                        WHEN b.isag015 = '-1' THEN -NVL(a.isaf114_sum, 0)
+                        ELSE NVL(a.isaf114_sum, 0)
+                    END
+                ) * NVL(NULLIF(a.isaf101, 0), 1)
+            WHEN a.isaf100 = 'THB' THEN
+                MAX(
+                    CASE
+                        WHEN b.isag015 = '-1' THEN -NVL(a.isaf114_sum, 0)
+                        ELSE NVL(a.isaf114_sum, 0)
+                    END
+                )
+            ELSE 0
         END
-            ) * NVL(NULLIF(a.isaf101,0),1)
+    , 2) AS isaf114,
 
-    WHEN a.isaf100 = 'THB' THEN
-    SUM(
-        CASE 
-            WHEN b.isag015 = '-1' THEN -NVL(b.isag105,0)
-            ELSE NVL(b.isag105,0)
+    ROUND(
+        CASE
+            WHEN a.isaf100 = 'USD' THEN
+                MAX(
+                    CASE
+                        WHEN b.isag015 = '-1' THEN -NVL(a.isaf115_sum, 0)
+                        ELSE NVL(a.isaf115_sum, 0)
+                    END
+                ) * NVL(NULLIF(a.isaf101, 0), 1)
+            WHEN a.isaf100 = 'THB' THEN
+                MAX(
+                    CASE
+                        WHEN b.isag015 = '-1' THEN -NVL(a.isaf115_sum, 0)
+                        ELSE NVL(a.isaf115_sum, 0)
+                    END
+                )
+            ELSE 0
         END
-    )
+    , 2) AS isaf115,
 
-        ELSE 0
-    END
-    ,2) AS isag105,
-    
     SUM(
-    CASE
-        WHEN TRIM(UPPER(a.isaf011)) LIKE 'CN%' 
-             AND TRIM(i.xmdk082) IN ('1','2','3')
-        THEN -NVL(b.isag004,0)
-        WHEN TRIM(UPPER(a.isaf011)) LIKE 'W%' 
-        AND b.isag015 = '-1' 
-        THEN -NVL(b.isag004,0)
-        
-        ELSE NVL(b.isag004,0)
-         
-    END
-) AS isag004,
+        CASE
+            WHEN TRIM(UPPER(a.isaf011)) LIKE 'CN%'
+                 AND TRIM(i.xmdk082) IN ('1', '2', '3')
+                THEN -NVL(b.isag004, 0)
+            WHEN TRIM(UPPER(a.isaf011)) LIKE 'W%'
+                 AND b.isag015 = '-1'
+                THEN -NVL(b.isag004, 0)
+            ELSE NVL(b.isag004, 0)
+        END
+    ) AS isag004,
 
-    CASE 
-        WHEN a.isaf011 LIKE 'F%' 
-        THEN RTRIM(DBMS_LOB.SUBSTR(h.list_docno, 4000, 1), ',')
-        WHEN e.xmdl001 LIKE 'TS-SS%' 
-        THEN k.xmdk005
+    CASE
+        WHEN a.isaf011 LIKE 'F%'
+            THEN RTRIM(DBMS_LOB.SUBSTR(h.list_docno, 4000, 1), ',')
+        WHEN e.xmdl001 LIKE 'TS-SS%'
+            THEN k.xmdk005
         ELSE e.xmdl001
     END AS xmdl001,
-    
+
     CASE
         WHEN e.xmdl001 LIKE 'TS-SE%' THEN NVL(TO_NUMBER(REGEXP_SUBSTR(e.xmdl017, '[0-9]+', 1, 1)), 0) / 1000
         WHEN e.xmdl001 LIKE 'TS-SS%' THEN NVL(TO_NUMBER(REGEXP_SUBSTR(e.xmdl017, '[0-9]+', 1, 1)), 0) / 1000
         WHEN f.xmdh015 = 'KG' THEN 1
-        ELSE NVL(TO_NUMBER(REGEXP_SUBSTR(f.xmdh015, '[0-9]+', 1, 1)), 0) / 1000 
+        ELSE NVL(TO_NUMBER(REGEXP_SUBSTR(f.xmdh015, '[0-9]+', 1, 1)), 0) / 1000
     END AS Unit,
 
     CASE
@@ -307,7 +323,7 @@ SELECT
         WHEN e.xmdl001 LIKE 'TS-SS%' THEN l.xmda033
         ELSE g.xmda033
     END AS xmda033,
-    
+
     CASE
         WHEN a.isaf100 = 'USD' THEN a.isaf101
         WHEN a.isaf100 = 'THB' THEN j.ooan005
@@ -315,102 +331,98 @@ SELECT
     END AS ooan005,
 
     ROUND(
-    CASE
-    WHEN a.isaf100 = 'USD' THEN
-    SUM(
-        CASE 
-            WHEN b.isag015 = '-1' THEN -NVL(b.isag103,0)
-            ELSE NVL(b.isag103,0)
+        CASE
+            WHEN a.isaf100 = 'USD' THEN
+                MAX(
+                    CASE
+                        WHEN b.isag015 = '-1' THEN -NVL(a.isaf113_sum, 0)
+                        ELSE NVL(a.isaf113_sum, 0)
+                    END
+                )
+            WHEN a.isaf100 = 'THB' THEN
+                MAX(
+                    CASE
+                        WHEN b.isag015 = '-1' THEN -NVL(a.isaf113_sum, 0)
+                        ELSE NVL(a.isaf113_sum, 0)
+                    END
+                ) / NVL(NULLIF(j.ooan005, 0), 1)
+            ELSE 0
         END
-    )
-
-    WHEN a.isaf100 = 'THB' THEN
-    SUM(
-        CASE 
-            WHEN b.isag015 = '-1' THEN -NVL(b.isag103,0)
-            ELSE NVL(b.isag103,0)
-        END
-    ) / NVL(NULLIF(j.ooan005,0),1)
-
-    ELSE 0
-    END
-    ,2) AS ratexx,
+    , 2) AS ratexx,
 
     b.isag009,
     n.imaa009,
     m.imaf051
 
-FROM isaf_t a
+FROM a_agg a
 
 LEFT JOIN b_agg b
     ON a.isafdocno = b.isagdocno
 
 LEFT JOIN pmaa_t c
     ON a.isaf002 = c.pmaa001
-    AND c.pmaaent = '666'
+   AND c.pmaaent = '666'
 
 LEFT JOIN pmao_t d
     ON d.pmao002 = b.isag009
-    AND d.pmao001 = a.isaf002
-    AND d.pmao004 = b.isag016
-    AND d.pmaoent = '666'
+   AND d.pmao001 = a.isaf002
+   AND d.pmao004 = b.isag016
+   AND d.pmaoent = '666'
 
 LEFT JOIN e_agg e
     ON b.isag002 = e.xmdldocno
-    AND b.isag019 = e.xmdl003
+   AND b.isag019 = e.xmdl003
 
 LEFT JOIN f_agg f
     ON e.xmdl001 = f.xmdhdocno
-    AND e.xmdl003 = f.xmdh001
+   AND e.xmdl003 = f.xmdh001
 
 LEFT JOIN g_agg g
     ON g.xmdadocno = f.xmdh001
 
 LEFT JOIN h
     ON h.xrce054 = a.isaf011
-    
+
 LEFT JOIN i_agg i
     ON b.isag002 = i.xmdkdocno
-    
+
 LEFT JOIN k_se k
     ON k.xmdkdocno = e.xmdl001
-    
+
 LEFT JOIN g_agg l
     ON l.xmdadocno = k.xmdk006
 
 LEFT JOIN LATERAL (
-     SELECT oo.ooan005, oo.ooan002
+    SELECT
+        oo.ooan005,
+        oo.ooan002
     FROM ooan_fix oo
     WHERE oo.ooan004 <= a.isaf014
-      AND oo.ooan002 = 'USD'  
+      AND oo.ooan002 = 'USD'
     ORDER BY oo.ooan004 DESC
     FETCH FIRST 1 ROW ONLY
-) j ON 1=1
+) j ON 1 = 1
 
 LEFT JOIN imaf_t m
     ON m.imaf001 = b.isag009
-    AND imafent = '666'
-    AND imafsite = 'TSIC'
-    
+   AND m.imafent = '666'
+   AND m.imafsite = 'TSIC'
+
 LEFT JOIN imaa_t n
     ON n.imaa001 = b.isag009
-    AND n.imaaent = '666'
-    
-WHERE a.isaf014 >= TO_DATE(:startDate, 'YYYYMMDD')
-  AND a.isaf014 < TO_DATE(:endDate, 'YYYYMMDD') + 1
-  AND a.isafstus = 'Y'
-  AND a.isafent = '666'
+   AND n.imaaent = '666'
 
-GROUP BY 
+GROUP BY
     TO_CHAR(a.isaf014, 'DD Mon YYYY', 'NLS_DATE_LANGUAGE=ENGLISH'),
+    a.isaf014,
     a.isaf011,
 
-    CASE 
+    CASE
         WHEN a.isaf011 LIKE 'F%' THEN b.isag010
         ELSE b.isag017
     END,
 
-    CASE 
+    CASE
         WHEN a.isaf011 LIKE 'F%' THEN 'WASTE'
         ELSE d.pmao010
     END,
@@ -431,24 +443,26 @@ GROUP BY
     a.isaf002,
     a.isaf101,
     a.isaf100,
-    a.ISAFUA001,
-    
-    -- แก้ไข: เพิ่ม CASE WHEN ของ isag101 เข้ามาใน GROUP BY ด้วย
+    a.isaf113_sum,
+    a.isaf114_sum,
+    a.isaf115_sum,
+
     RTRIM(
         RTRIM(
             TO_CHAR(
-                CASE 
+                CASE
                     WHEN b.isag015 = '-1' THEN -b.isag101
                     ELSE b.isag101
                 END, 'FM999999999999.9999'
             ), '0'
         ), '.'
     ),
-    CASE 
-        WHEN a.isaf011 LIKE 'F%' 
-        THEN RTRIM(DBMS_LOB.SUBSTR(h.list_docno, 4000, 1), ',')
-        WHEN e.xmdl001 LIKE 'TS-SS%' 
-        THEN k.xmdk005
+
+    CASE
+        WHEN a.isaf011 LIKE 'F%'
+            THEN RTRIM(DBMS_LOB.SUBSTR(h.list_docno, 4000, 1), ',')
+        WHEN e.xmdl001 LIKE 'TS-SS%'
+            THEN k.xmdk005
         ELSE e.xmdl001
     END,
 
@@ -456,7 +470,7 @@ GROUP BY
         WHEN e.xmdl001 LIKE 'TS-SE%' THEN NVL(TO_NUMBER(REGEXP_SUBSTR(e.xmdl017, '[0-9]+', 1, 1)), 0) / 1000
         WHEN e.xmdl001 LIKE 'TS-SS%' THEN NVL(TO_NUMBER(REGEXP_SUBSTR(e.xmdl017, '[0-9]+', 1, 1)), 0) / 1000
         WHEN f.xmdh015 = 'KG' THEN 1
-        ELSE NVL(TO_NUMBER(REGEXP_SUBSTR(f.xmdh015, '[0-9]+', 1, 1)), 0) / 1000 
+        ELSE NVL(TO_NUMBER(REGEXP_SUBSTR(f.xmdh015, '[0-9]+', 1, 1)), 0) / 1000
     END,
 
     j.ooan005,
@@ -472,7 +486,7 @@ GROUP BY
     n.imaa009,
     m.imaf051
 
-ORDER BY 
+ORDER BY
     a.isaf011
     `;
 
